@@ -1,0 +1,14 @@
+# Windows .exe derlemesi için (GitHub Actions bunu kurar)
+MetaTrader5
+numpy
+pandas
+pyarrow
+scikit-learn
+lightgbm
+matplotlib
+Pillow
+openpyxl
+reportlab
+cryptography
+PySide6
+pyinstaller
