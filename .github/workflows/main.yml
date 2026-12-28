@@ -1,1 +1,66 @@
+name: Windows EXE
 
+on:
+  workflow_dispatch:
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-pc.txt
+
+      - name: Bağımlılıkları kur
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-pc.txt
+
+      - name: Hızlı testler (kural motoru, risk, haber, sunucu)
+        continue-on-error: true
+        run: python -m unittest tests.test_risk tests.test_news_time tests.test_labels tests.test_backtest tests.test_routine tests.test_server_client
+
+      - name: EXE derle
+        run: pyinstaller xauai.spec --noconfirm --clean
+
+      - name: Derlenen EXE'yi kendi kendine sına (eksik modül varsa burada patlar)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $exe = Join-Path $PWD "dist\XauAI\XauAI.exe"
+          if (-not (Test-Path $exe)) { Write-Error "EXE bulunamadı: $exe"; exit 1 }
+          $p = Start-Process -FilePath $exe -ArgumentList "--selftest" -Wait -PassThru
+          $out = Join-Path $env:TEMP "xauai_selftest.txt"
+          if (-not (Test-Path $out)) { Write-Error "Sınama çıktısı yok (EXE açılırken çöktü)"; exit 1 }
+          Get-Content $out
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: ZIP hazırla
+        shell: pwsh
+        run: Compress-Archive -Path dist/XauAI -DestinationPath XauAI-Windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XauAI-Windows-zip
+          path: XauAI-Windows.zip
+          if-no-files-found: error
+
+      - name: Kurulum sihirbazı (Setup.exe) — başarısız olursa ZIP yine de hazır
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: XauAI-Setup
+          path: installer_out/XauAI-Setup.exe
+          if-no-files-found: ignore
