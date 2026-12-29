@@ -105,6 +105,7 @@ class QCheckBox(QWidget):
 
 
 class QLineEdit(QWidget):
+    textChanged = Signal(str)
     METHODS = ("setPlaceholderText", "setReadOnly")
 
     class EchoMode:
@@ -114,7 +115,10 @@ class QLineEdit(QWidget):
         super().__init__()
         self._text, self.echo = "", 0
 
-    def setText(self, t): self._text = str(t)
+    def setText(self, t):
+        self._text = str(t)
+        self.textChanged.emit(self._text)
+
     def text(self): return self._text
     def setEchoMode(self, m): self.echo = m
 

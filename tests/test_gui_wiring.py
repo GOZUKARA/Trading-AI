@@ -110,7 +110,7 @@ class TestMain(unittest.TestCase):
         return [m for m in QMessageBox.log if m[0] == kind]
 
     def test_structure(self):
-        self.assertEqual([t for _, t in self.w.tabs.tabs], ["Canlı", "Eğitim", "Telefon", "Ayarlar", "Hakkında"])
+        self.assertEqual([t for _, t in self.w.tabs.tabs], ["Canlı", "Eğitim", "Telefon", "Terimler", "Ayarlar", "Hakkında"])
         self.assertIn("şampiyon model var", self.w.lbl_status.text())
         self.assertIn("DEMO", self.w.statusBar().msg)
 

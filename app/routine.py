@@ -41,6 +41,8 @@ class RoutineResult:
     reasons: list = field(default_factory=list)
     chart: Path | None = None
     summary: str = ""
+    notes: list = field(default_factory=list)      # piyasa özeti (FVG/OB/likidite... düz Türkçe)
+    guide: list = field(default_factory=list)      # 'şimdi ne yapmalıyım'
 
     @property
     def reason(self) -> str:
@@ -67,7 +69,8 @@ def wick_analysis(bars: pd.DataFrame, side: int, sweep_lookback: int = 10, adver
 
 def run_routine(symbol: str, spec: SymbolSpec, frames: dict, model, news: NewsFilter | None, cfg: BtConfig, equity: float,
                 engine: RiskEngine, limits: SymbolLimits, *, feat: pd.DataFrame | None = None, now=None, min_sim_trades: int = 30,
-                require_news: bool = True, margin_per_lot: float | None = None, stale_min: float = 10.0, sim_rows: int = 3000) -> RoutineResult:
+                require_news: bool = True, margin_per_lot: float | None = None, stale_min: float = 10.0, sim_rows: int = 3000,
+                wick_max: float = ADVERSE_MAX) -> RoutineResult:
     out = RoutineResult()
 
     def pad(why: str) -> None:
@@ -133,7 +136,7 @@ def run_routine(symbol: str, spec: SymbolSpec, frames: dict, model, news: NewsFi
     news_task()
     # ---- 3. mum fitil izle ----
     bars = frames["5m"]
-    w = wick_analysis(bars, side)
+    w = wick_analysis(bars, side, adverse_max=wick_max)
     wtxt = f"{'üst' if side == 1 else 'alt'} (ters) fitil %{100 * w['adverse']:.0f}" + (", likidite süpürme" if w["sweep"] else "")
     if w["ok"]:
         add(2, "ok", wtxt, w)

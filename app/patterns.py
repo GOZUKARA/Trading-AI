@@ -101,6 +101,54 @@ def detect_ob(df: pd.DataFrame, tf: str, impulse_atr: float = 1.5, lookback: int
     return out
 
 
+def detect_supply_demand(df: pd.DataFrame, tf: str, impulse_atr: float = 1.5, max_base: int = 4, base_body_atr: float = 0.5) -> list[tuple]:
+    """Supply/Demand: güçlü bir itkiden (gövde >= impulse_atr*ATR) hemen önceki küçük gövdeli 'taban' mumları.
+    Demand = yukarı itki öncesi taban (alıcıların girdiği bölge); Supply = aşağı itki öncesi taban. Bölge = taban mumlarının
+    high-low aralığı. İtki kapanışı tabanın ötesinde olmalı. Taban dışında kapanışla delinirse geçersiz. Nedensel."""
+    o, h, l, c = _arrays(df)
+    n = len(df)
+    out: list[tuple] = []
+    if n < WARM_DET + 5:
+        return out
+    a = atr(df).to_numpy()
+    a_prev = np.concatenate([[np.nan], a[:-1]])
+    body = np.abs(c - o)
+    m_ns, life = TF_MINUTES[tf] * _NS_MIN, LIFETIME_BARS[tf]
+    avail = _ns(df["time"]) + m_ns
+    seen: set = set()
+    for j in np.nonzero((body >= impulse_atr * a_prev) & (np.arange(n) >= WARM_DET))[0]:
+        d = 1 if c[j] > o[j] else -1
+        base, k = [], j - 1
+        while k >= 0 and len(base) < max_base and body[k] <= base_body_atr * a_prev[k]:
+            base.append(k)
+            k -= 1
+        if not base:
+            continue
+        bot, top = min(l[i] for i in base), max(h[i] for i in base)
+        if (d == 1 and c[j] <= top) or (d == -1 and c[j] >= bot) or (d, min(base)) in seen:
+            continue
+        seen.add((d, min(base)))
+        cap = avail[j] + life * m_ns
+        w = c[j + 1:j + 1 + life]
+        inv = np.nonzero(w < bot)[0] if d == 1 else np.nonzero(w > top)[0]
+        out.append(("demand" if d == 1 else "supply", d, bot, top, avail[j], min(avail[j + 1 + inv[0]], cap) if inv.size else cap))
+    return out
+
+
+def detect_sd_zones(frames: dict, tfs=("5m", "1H")) -> pd.DataFrame:
+    """Supply/Demand bölgeleri, detect_patterns zones tablosuyla AYNI şemada (model özelliklerine girmez)."""
+    rows = []
+    for tf in tfs:
+        if tf in frames and not frames[tf].empty:
+            validate_tf(tf)
+            rows += [(tf, *r) for r in detect_supply_demand(frames[tf], tf)]
+    z = pd.DataFrame(rows, columns=["tf", "kind", "dir", "bottom", "top", "avail_ns", "end_ns"])
+    z["avail"] = pd.to_datetime(z["avail_ns"], unit="ns", utc=True)
+    if len(z):
+        z["end"] = pd.to_datetime(z["end_ns"], unit="ns", utc=True)
+    return z
+
+
 def _pivots(series: pd.Series, k: int, low: bool) -> np.ndarray:
     if low:
         left = series.shift(1).rolling(k).min()

@@ -13,7 +13,8 @@ def format_status(st: dict) -> str:
         extra.append("UYARI: broker saat farkı sunucuda onaylanmadı")
     if st.get("haber_takvimi_var") is False:
         extra.append("UYARI: haber takvimi yok (öneri üretilmez)")
-    return "\n".join([acc, mod] + extra)
+    guide = st.get("rehber") or []
+    return "\n".join([acc, mod] + extra + ([""] + ["▶ " + g for g in guide] if guide else []))
 
 
 def format_tasks(tasks: list) -> str:
@@ -22,11 +23,15 @@ def format_tasks(tasks: list) -> str:
 
 def format_scan(r: dict) -> str:
     head = (r.get("ozet") or "ÖNERİ YOK: " + (r.get("neden") or "-")) if r.get("onay") else "ÖNERİ YOK: " + (r.get("neden") or "-")
-    return head + "\n\n" + format_tasks(r.get("gorevler"))
+    notes = r.get("piyasa_ozeti") or []
+    guide = r.get("rehber") or []
+    return (head + "\n\n" + format_tasks(r.get("gorevler")) + ("\n\nPiyasa özeti:\n- " + "\n- ".join(notes) if notes else "")
+            + ("\n\nŞimdi ne yapmalı:\n- " + "\n- ".join(guide) if guide else ""))
 
 
 def format_analysis(r: dict) -> str:
-    return r.get("ozet") or r.get("karar") or ""
+    notes = r.get("piyasa_ozeti") or []
+    return (r.get("ozet") or r.get("karar") or "") + ("\n\nPiyasa özeti:\n- " + "\n- ".join(notes) if notes else "")
 
 
 def format_job(j: dict) -> str:

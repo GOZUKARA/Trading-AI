@@ -138,7 +138,8 @@ def active_zones(zones: pd.DataFrame, t: pd.Timestamp, close: float, atr_v: floa
 
 
 ZONE_STYLE = {("fvg", 1): ("Bullish FVG", TEAL), ("fvg", -1): ("Bearish FVG", RED), ("ifvg", 1): ("Bullish IFVG", ORANGE),
-              ("ifvg", -1): ("Bearish IFVG", ORANGE), ("ob", 1): ("Bullish OB", BLUE), ("ob", -1): ("Bearish OB", PURPLE)}
+              ("ifvg", -1): ("Bearish IFVG", ORANGE), ("ob", 1): ("Bullish OB", BLUE), ("ob", -1): ("Bearish OB", PURPLE),
+              ("demand", 1): ("Demand (talep)", "#7ed957"), ("supply", -1): ("Supply (arz)", "#ff6b81")}
 
 
 # ---------------- işlem fikri ----------------
@@ -216,7 +217,8 @@ def htf_bias(frames: dict, t: pd.Timestamp) -> int:
 
 # ---------------- sahne ----------------
 def build_scene(bars: pd.DataFrame, zones: pd.DataFrame | None, frames: dict | None = None, decision_idx: int | None = None,
-                model_side: int | None = None, spread_price: float = 0.0, window: int = WINDOW, symbol: str = "") -> Scene:
+                model_side: int | None = None, spread_price: float = 0.0, window: int = WINDOW, symbol: str = "",
+                min_score: int = 3) -> Scene:
     """bars: 5m OHLC. decision_idx: karar barı (varsayılan son). Sonrasındaki barlar KULLANILMAZ."""
     di = len(bars) - 1 if decision_idx is None else decision_idx
     b = bars.iloc[:di + 1].reset_index(drop=True)
@@ -227,7 +229,7 @@ def build_scene(bars: pd.DataFrame, zones: pd.DataFrame | None, frames: dict | N
     az = active_zones(zones, t, float(b["close"].iloc[-1]), a)
     az = [z for z in az if (z["top"] - z["bottom"]) <= 6 * a]                    # devasa bölgeler grafiği boğar
     bias = htf_bias(frames, t) if frames else 0
-    idea, score, reasons = make_idea(b, ev, bsl, ssl, sweeps, az, a, bias, model_side, spread_price)
+    idea, score, reasons = make_idea(b, ev, bsl, ssl, sweeps, az, a, bias, model_side, spread_price, min_score=min_score)
     lo = max(0, len(b) - window)
     w = b.iloc[lo:].reset_index(drop=True)
     n = len(w)
@@ -253,7 +255,7 @@ def build_scene(bars: pd.DataFrame, zones: pd.DataFrame | None, frames: dict | N
         x0 = float(max(0, np.searchsorted(t0, z["avail_ns"]) - 1))
         items.append(Item("zone", f"{name} ({z['tf']})", x0, n - 1 + PAD, z["bottom"], z["top"], color=col,
                           caption=f"Bölge: {name} {z['bottom']:.5g}-{z['top']:.5g} ({z['tf']})"))
-    verdict = f"Net yön yok (konfluans skoru {score:+d}; gerekli ±3). İşlem fikri üretilmedi."
+    verdict = f"Net yön yok (konfluans skoru {score:+d}; gerekli ±{min_score}). İşlem fikri üretilmedi."
     if idea:
         x_in = float(n) if idea.entry_type.startswith("limit") else float(n)
         items.append(Item("trade", f"{'LONG' if idea.side == 1 else 'SHORT'} · R:R {idea.rr:.2f}", x_in, x_in + 30, idea.entry, color=GREEN,
@@ -270,3 +272,31 @@ def build_scene(bars: pd.DataFrame, zones: pd.DataFrame | None, frames: dict | N
     order = {"structure": 0, "liquidity": 1, "sweep": 2, "zone": 3, "trade": 4, "path": 5}
     items.sort(key=lambda it: order[it.kind])
     return Scene(w, items, idea, f"{symbol} 5m analiz — {t:%d.%m.%Y %H:%M} UTC", t, a, verdict)
+
+
+def describe_scene(scene: Scene) -> list[str]:
+    """Çizilenleri düz Türkçe cümlelere döker (piyasa özeti)."""
+    if scene.bars is None or scene.bars.empty:
+        return []
+    c = float(scene.bars["close"].iloc[-1])
+    notes = []
+    st = [i for i in scene.items if i.kind == "structure"]
+    if st:
+        e = st[-1]
+        notes.append(f"Son yapı: {e.label} {'yukarı' if e.extra.get('dir') == 1 else 'aşağı'} ({e.y0:.5g} seviyesi kırıldı).")
+    zs = [i for i in scene.items if i.kind == "zone"]
+    inside = [z for z in zs if z.y0 <= c <= z.y1]
+    for z in inside[:2]:
+        notes.append(f"Fiyat şu an {z.label} bölgesinin içinde ({z.y0:.5g}-{z.y1:.5g}).")
+    near = sorted((z for z in zs if z not in inside), key=lambda z: min(abs(z.y0 - c), abs(z.y1 - c)))[:2]
+    for z in near:
+        notes.append(f"Yakın bölge: {z.label} {z.y0:.5g}-{z.y1:.5g} (fiyata {min(abs(z.y0 - c), abs(z.y1 - c)):.5g} uzak).")
+    liq = [i for i in scene.items if i.kind == "liquidity"]
+    up = sorted((i.y0 for i in liq if i.y0 > c))
+    dn = sorted((i.y0 for i in liq if i.y0 < c), reverse=True)
+    if up or dn:
+        notes.append("Likidite: " + ("üstte (BSL) %.5g" % up[0] if up else "üstte yok") + ", " + ("altta (SSL) %.5g" % dn[0] if dn else "altta yok") + ".")
+    sw = [i for i in scene.items if i.kind == "sweep"]
+    if sw:
+        notes.append(f"Son likidite süpürmesi: {sw[0].label}.")
+    return notes

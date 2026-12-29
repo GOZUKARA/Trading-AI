@@ -23,8 +23,10 @@ from .mt5_client import Mt5Error, Mt5Provider
 from .news import NewsError, NewsFilter, default_calendar_path, load_calendar
 from .animate import render_gif
 from .backtest import in_window
-from .overlay import Scene, build_scene
-from .patterns import detect_patterns
+from .guide import explain_scan, next_steps
+from .overlay import Scene, build_scene, describe_scene
+from .patterns import detect_patterns, detect_sd_zones
+from .animate import render_png
 from .report import ReportData, build_pdf, build_xlsx, default_assumptions
 from .risk import RiskEngine, RiskLimits, SymbolLimits
 from .routine import RoutineResult, Task, run_routine
@@ -47,8 +49,10 @@ class ControllerError(Exception):
 @dataclass
 class AnalysisResult:
     scene: Scene
-    gif: Path | None
+    gif: Path | None            # animasyon kapalıysa PNG yolu (adı eski kaldı)
     summary: str
+    animated: bool = True
+    notes: list = field(default_factory=list)
 
 
 @dataclass
@@ -264,6 +268,32 @@ class AppController:
         batch.report_text = "\n\n".join(parts)
         return batch
 
+    # ---------- yönlendirme ----------
+    def guidance(self, now=None) -> list[str]:
+        """Ekranın üstündeki 'Sıradaki adım' metni (düz Türkçe)."""
+        nf = None
+        if self.provider is not None and self.cfg.broker_utc_offset_hours is not None:
+            try:
+                nf = self.news_filter() is not None
+            except Exception:
+                nf = False
+        days = None
+        f = self.dir / "train_state.json"
+        if f.exists():
+            try:
+                days = ((pd.Timestamp(now) if now is not None else _utcnow()) - pd.Timestamp(json.loads(f.read_text())["last_train"])).total_seconds() / 86400
+            except Exception:
+                days = None
+        return next_steps({"connected": self.provider is not None, "clock_ok": self.cfg.broker_utc_offset_hours is not None,
+                           "news_ok": nf, "news_error": self.news_error, "champions": {s: self.has_champion(s) for s in self.cfg.symbols},
+                           "days_since_train": days, "retrain_days": max(self.cfg.auto_retrain_days, 7)})
+
+    def _zones(self, frames: dict):
+        """Model bölgeleri (FVG/IFVG/OB) + Supply/Demand, çizim ve açıklama için."""
+        z, _ = detect_patterns(frames, ("5m", "1H"), ())
+        sd = detect_sd_zones(frames, ("5m", "1H"))
+        return pd.concat([z, sd], ignore_index=True) if len(sd) else z
+
     # ---------- canlı tarama (6 görev) ----------
     def scan(self, symbol: str, now=None, min_sim_trades: int = 30) -> RoutineResult:
         self._need()
@@ -294,10 +324,16 @@ class AppController:
         bt = BtConfig(window_et=(self.cfg.routine_start_et, self.cfg.routine_end_et), sl_atr=SL_ATR, rr=RR)
         news = self.news_filter()
         res = run_routine(symbol, spec, frames, model, news, bt, min(snap["balance"], snap["equity"]), self.engine, limits,
-                          feat=feat, now=now, min_sim_trades=min_sim_trades, margin_per_lot=mpl)
+                          feat=feat, now=now, min_sim_trades=min_sim_trades, margin_per_lot=mpl, wick_max=self.cfg.wick_adverse_max)
         if news is None and self.news_error and res.tasks[1:2] and res.tasks[1].status == "veto":
             res.tasks[1].detail += f" [{self.news_error}]"
             res.reasons = [r + f" [{self.news_error}]" if r.startswith("Haber takvimi yok") else r for r in res.reasons]
+        try:                                                # piyasa özeti: terimlerle (FVG/OB/Supply/Demand/likidite)
+            sc = build_scene(frames["5m"], self._zones(frames), frames, symbol=symbol, min_score=self.cfg.confluence_min_score)
+            res.notes = describe_scene(sc)
+        except Exception as e:
+            log.warning("piyasa özeti üretilemedi: %s", e)
+        res.guide = explain_scan(res)
         if res.proposal:
             bars = frames["5m"]
             try:
@@ -308,7 +344,7 @@ class AppController:
         return res
 
     # ---------- animasyonlu analiz (videodaki gibi) ----------
-    def analyze(self, symbol: str, now=None, make_gif: bool = True) -> AnalysisResult:
+    def analyze(self, symbol: str, now=None, make_gif: bool = True, animate: bool | None = None) -> AnalysisResult:
         """Yapı + likidite + FVG/IFVG/OB çizer, yön/giriş/SL/TP söyler. Şampiyon model varsa yön ondan, yoksa konfluanstan
         (KANITLANMAMIŞ). Haber/pencere/risk kapıları uygulanır; kapı kapalıysa fikir çizilir ama 'işlem önerilmez' yazılır."""
         self._need()
@@ -325,7 +361,8 @@ class AppController:
         if len(bars) < 200:
             raise ControllerError("Analiz için yeterli veri yok")
         t_dec = bars["time"].iloc[-1] + pd.Timedelta(minutes=5)
-        zones, _ = detect_patterns(frames, ("5m", "1H"), ())
+        zones = self._zones(frames)
+        animate = self.cfg.animate_analysis if animate is None else bool(animate)
         model_side = None
         model = self.champion(symbol)
         if model is not None:
@@ -333,7 +370,7 @@ class AppController:
             if len(feat):
                 model_side = int(model.predict(feat.iloc[[-1]]).iloc[0]["signal"]) or None
         spread = float(bars["spread"].iloc[-1]) * spec.point
-        scene = build_scene(bars, zones, frames, model_side=model_side, spread_price=spread, symbol=symbol)
+        scene = build_scene(bars, zones, frames, model_side=model_side, spread_price=spread, symbol=symbol, min_score=self.cfg.confluence_min_score)
         idea = scene.idea
         if idea is not None:
             why = ""
@@ -364,10 +401,11 @@ class AppController:
         gif = None
         if make_gif:
             try:
-                gif = render_gif(scene, self.dir / "analiz" / f"analiz_{symbol}_{t_dec:%Y%m%d_%H%M}.gif")
+                stem = self.dir / "analiz" / f"analiz_{symbol}_{t_dec:%Y%m%d_%H%M}"
+                gif = render_gif(scene, stem.with_suffix(".gif")) if animate else render_png(scene, stem.with_suffix(".png"))
             except Exception as e:
                 log.warning("animasyon çizilemedi: %s", e)
-        return AnalysisResult(scene, gif, self._analysis_text(scene))
+        return AnalysisResult(scene, gif, self._analysis_text(scene), animate, describe_scene(scene))
 
     @staticmethod
     def _analysis_text(scene: Scene) -> str:

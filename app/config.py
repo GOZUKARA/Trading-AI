@@ -36,6 +36,9 @@ class Config:
     routine_start_et: str = "08:00"                # günlük hat başlangıcı (New York saati)
     routine_end_et: str = "17:00"                  # günlük hat bitişi (New York saati)
     news_calendar_path: str = ""                   # boş = MT5 Common\Files\xau_news.csv
+    animate_analysis: bool = True                  # analiz çiziminde animasyon (kapalıysa tek resim)
+    wick_adverse_max: float = 0.5                  # ters fitil oranı bu değerde 'ret mumu' sayılır (0.2-0.9)
+    confluence_min_score: int = 3                  # işlem fikri için gereken konfluans skoru (2-4)
     bridge_enabled: bool = True                    # telefon bağlantısı (köprü sunucusu)
     bridge_port: int = 8765
     years_train: int = 2                           # eğitim için çekilecek geçmiş (yıl)
@@ -60,6 +63,12 @@ class Config:
                 raise ConfigError("routine saatleri HH:MM olmalı")
         if self.routine_start_et >= self.routine_end_et:
             raise ConfigError("routine_start_et < routine_end_et olmalı")
+        if not isinstance(self.animate_analysis, bool):
+            raise ConfigError("animate_analysis bool olmalı")
+        if not (isinstance(self.wick_adverse_max, (int, float)) and not isinstance(self.wick_adverse_max, bool) and 0.2 <= self.wick_adverse_max <= 0.9):
+            raise ConfigError("wick_adverse_max 0.2-0.9 olmalı")
+        if not (isinstance(self.confluence_min_score, int) and not isinstance(self.confluence_min_score, bool) and 2 <= self.confluence_min_score <= 4):
+            raise ConfigError("confluence_min_score 2-4 olmalı")
         if not isinstance(self.bridge_enabled, bool):
             raise ConfigError("bridge_enabled bool olmalı")
         if not (isinstance(self.bridge_port, int) and not isinstance(self.bridge_port, bool) and 1024 <= self.bridge_port <= 65535):

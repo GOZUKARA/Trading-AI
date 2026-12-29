@@ -159,7 +159,7 @@ class Api:
                                            "no": c.account.get("login")} if c.account else None),
                                 "semboller": list(c.cfg.symbols), "saat_farki_onayli": c.cfg.broker_utc_offset_hours is not None,
                                 "sampiyon": {s: c.has_champion(s) for s in c.cfg.symbols}, "haber_takvimi_var": nf,
-                                "haber_hatasi": c.news_error, "is": job})
+                                "haber_hatasi": c.news_error, "rehber": c.guidance(), "is": job})
 
     def _busy(self) -> tuple:
         return self._err(409, "Sunucu meşgul (eğitim veya başka bir işlem sürüyor)")
@@ -176,7 +176,7 @@ class Api:
             self.lock.release()
         return self._resp(200, {"symbol": sym, "onay": r.approved, "neden": r.reason, "ozet": r.summary,
                                 "gorevler": [{"ad": t.name, "durum": t.status, "ayrinti": t.detail} for t in r.tasks],
-                                "oneri": r.proposal, "grafik": self._file_url("charts", r.chart)})
+                                "oneri": r.proposal, "grafik": self._file_url("charts", r.chart), "piyasa_ozeti": r.notes, "rehber": r.guide})
 
     def analyze(self, d) -> tuple:
         sym = self._symbol(d)
@@ -190,7 +190,7 @@ class Api:
             self.lock.release()
         idea = r.scene.idea
         return self._resp(200, {"symbol": sym, "ozet": r.summary, "karar": r.scene.verdict, "fikir": asdict(idea) if idea else None,
-                                "animasyon": self._file_url("analiz", r.gif)})
+                                "animasyon": self._file_url("analiz", r.gif), "animasyonlu": r.animated, "piyasa_ozeti": r.notes})
 
     def train(self, d) -> tuple:
         syms = d["symbols"] if "symbols" in d else list(self.ctrl.cfg.symbols)

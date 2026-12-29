@@ -13,10 +13,17 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from app.controller import ControllerError
 from app.routine import NAMES as TASK_NAMES
+from app.terms import glossary_text
 from .workers import Worker
 
 log = logging.getLogger("xauai")
 STATUS_TXT = {"ok": "✔ tamam", "veto": "✖ DURDU", "atla": "– atlandı", "bilgi": "ℹ bilgi"}
+STYLE = """
+QPushButton { padding: 8px 14px; font-weight: bold; }
+QPushButton:disabled { color: #8a8a8a; }
+QGroupBox { font-weight: bold; margin-top: 8px; }
+QTabBar::tab { padding: 8px 16px; }
+"""
 ABOUT = ("Bu uygulama yatırım tavsiyesi vermez. Geçmiş ve simüle sonuçlar gelecekteki performansı garanti etmez.\n\n"
          "• Şu an uygulama emir GÖNDERMEZ: yalnızca işlem ÖNERİSİ, grafik ve risk hesabı üretir.\n"
          "• Her öneride SL ve TP zorunludur; işlem başı risk en çok %2 (hedef %0.75-1).\n"
@@ -30,12 +37,14 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.ctrl, self.bridge, self.worker, self._last_bar = ctrl, bridge, None, None
         self.setWindowTitle("XAU/EUR Yapay Zeka Trading Asistanı")
+        self.setStyleSheet(STYLE)
         self.resize(1000, 720)
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         self.tabs.addTab(self._build_live(), "Canlı")
         self.tabs.addTab(self._build_train(), "Eğitim")
         self.tabs.addTab(self._build_phone(), "Telefon")
+        self.tabs.addTab(self._build_terms(), "Terimler")
         self.tabs.addTab(self._build_settings(), "Ayarlar")
         self.tabs.addTab(self._build_about(), "Hakkında")
         self.timer = QTimer(self)
@@ -57,15 +66,26 @@ class MainWindow(QMainWindow):
 
     # ---------------- Canlı ----------------
     def _build_live(self) -> QWidget:
-        w, lay = QWidget(), None
+        w = QWidget()
         lay = QVBoxLayout(w)
+        grp = QGroupBox("Sıradaki adım")
+        gl = QVBoxLayout()
+        self.lbl_guide = QLabel("")
+        self.lbl_guide.setWordWrap(True)
+        gl.addWidget(self.lbl_guide)
+        grp.setLayout(gl)
         top = QHBoxLayout()
         self.cmb_symbol = QComboBox()
         self.cmb_symbol.addItems(list(self.ctrl.cfg.symbols))
-        self.btn_scan = QPushButton("Şimdi tara")
-        self.btn_anim = QPushButton("Analizi çiz (animasyon)")
-        self.chk_auto = QCheckBox("Her 5 dakikalık bar kapanışında otomatik tara")
-        for x in (self.cmb_symbol, self.btn_scan, self.btn_anim, self.chk_auto):
+        self.btn_scan = QPushButton("Tara (6 görev)")
+        self.btn_scan.setToolTip("Grafik, haber, mum fitili, stop, simülasyon ve risk kontrollerini sırayla çalıştırır.")
+        self.btn_anim = QPushButton("Analizi çiz")
+        self.btn_anim.setToolTip("Yapı, likidite, FVG/IFVG/OB/Supply/Demand bölgelerini çizer; yön, giriş, SL ve TP söyler.")
+        self.chk_animate = QCheckBox("Animasyonlu çizim")
+        self.chk_animate.setChecked(self.ctrl.cfg.animate_analysis)
+        self.chk_animate.setToolTip("Kapalıysa aynı çizimler tek resim olarak gösterilir (daha hızlı).")
+        self.chk_auto = QCheckBox("Her 5 dk otomatik tara")
+        for x in (self.cmb_symbol, self.btn_scan, self.btn_anim, self.chk_animate, self.chk_auto):
             top.addWidget(x)
         self.lbl_status = QLabel("")
         self.lbl_status.setWordWrap(True)
@@ -75,18 +95,34 @@ class MainWindow(QMainWindow):
         self.tbl.setHorizontalHeaderLabels(["Görev", "Durum", "Ayrıntı"])
         self.tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tbl.horizontalHeader().setStretchLastSection(True)
+        self.lbl_notes = QLabel("")
+        self.lbl_notes.setWordWrap(True)
         self.lbl_summary = QLabel("")
         self.lbl_summary.setWordWrap(True)
         self.lbl_chart = QLabel("")
         self.lbl_chart.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        for x in (self.lbl_status, self.tbl, self.lbl_summary, self.lbl_chart):
+        lay.addWidget(grp)
+        lay.addLayout(top)
+        for x in (self.lbl_status, self.tbl, self.lbl_notes, self.lbl_summary, self.lbl_chart):
             lay.addWidget(x)
-        lay.insertLayout(0, top)
         self.btn_scan.clicked.connect(self.on_scan)
         self.btn_anim.clicked.connect(self.on_analyze)
+        self.chk_animate.toggled.connect(self.on_animate_toggle)
         self._movie = None
         self._fill_tasks([])
         return w
+
+    def on_animate_toggle(self, on: bool) -> None:
+        try:
+            self.ctrl.update_config(animate_analysis=bool(on))
+        except ControllerError as e:
+            self._error(str(e))
+
+    def _set_notes(self, notes) -> None:
+        self.lbl_notes.setText("Piyasa özeti:\n• " + "\n• ".join(notes) if notes else "")
+
+    def _set_guide(self, lines) -> None:
+        self.lbl_guide.setText("\n".join("▶ " + x for x in lines))
 
     def _fill_tasks(self, tasks) -> None:
         by = {t.name: t for t in tasks}
@@ -107,6 +143,7 @@ class MainWindow(QMainWindow):
         bal = f"bakiye {a['balance']:,.2f}$, " if a else ""
         self.statusBar().showMessage(f"{'DEMO' if a.get('is_demo', True) else 'CANLI'} hesap {a.get('login', '-')}")
         self.lbl_status.setText(f"{bal}{sym}: {model}")
+        self._set_guide(self.ctrl.guidance())
 
     def on_scan(self) -> None:
         if self.worker is not None and self.worker.isRunning():
@@ -129,6 +166,9 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_chart.setText("")
         self.refresh_status()
+        self._set_notes(r.notes)
+        if r.guide:
+            self._set_guide(r.guide)
 
     def _scan_failed(self, msg: str) -> None:
         self.btn_scan.setEnabled(True)
@@ -149,10 +189,15 @@ class MainWindow(QMainWindow):
     def _analyze_done(self, r) -> None:
         self.btn_anim.setEnabled(True)
         self.lbl_summary.setText(r.summary)
-        if r.gif:
+        self._set_notes(r.notes)
+        if r.gif and str(r.gif).lower().endswith(".gif"):
             self._movie = QMovie(str(r.gif))                  # referans tutulmalı (çöp toplanmasın)
             self.lbl_chart.setMovie(self._movie)
             self._movie.start()
+        elif r.gif:
+            pix = QPixmap(str(r.gif))
+            if not pix.isNull():
+                self.lbl_chart.setPixmap(pix.scaledToWidth(900, Qt.TransformationMode.SmoothTransformation))
 
     def _analyze_failed(self, msg: str) -> None:
         self.btn_anim.setEnabled(True)
@@ -279,6 +324,23 @@ class MainWindow(QMainWindow):
         self.lbl_stage.setText(msg)
         self._error(msg)
 
+    # ---------------- Terimler ----------------
+    def _build_terms(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        self.ed_term = QLineEdit()
+        self.ed_term.setPlaceholderText("Terim ara: fvg, ifvg, order block, supply, demand, likidite, bos, mss...")
+        self.txt_terms = QTextEdit()
+        self.txt_terms.setReadOnly(True)
+        self.txt_terms.setPlainText(glossary_text())
+        lay.addWidget(self.ed_term)
+        lay.addWidget(self.txt_terms)
+        self.ed_term.textChanged.connect(self.on_term_search)
+        return w
+
+    def on_term_search(self, text: str) -> None:
+        self.txt_terms.setPlainText(glossary_text(text))
+
     # ---------------- Telefon ----------------
     def _build_phone(self) -> QWidget:
         w = QWidget()
@@ -370,7 +432,19 @@ class MainWindow(QMainWindow):
         self.spin_off.setValue(c.broker_utc_offset_hours if c.broker_utc_offset_hours is not None else 2.0)
         self.chk_dst = QCheckBox("Yazın +1 saat (ABD kuralı)")
         self.chk_dst.setChecked(c.broker_us_dst)
+        self.spin_wick = QDoubleSpinBox()
+        self.spin_wick.setRange(0.2, 0.9)
+        self.spin_wick.setDecimals(2)
+        self.spin_wick.setSingleStep(0.05)
+        self.spin_wick.setValue(c.wick_adverse_max)
+        self.spin_wick.setToolTip("Ters yöndeki fitil mum aralığının bu oranına ulaşırsa 'ret mumu' sayılır ve öneri durdurulur.")
+        self.spin_score = QSpinBox()
+        self.spin_score.setRange(2, 4)
+        self.spin_score.setValue(c.confluence_min_score)
+        self.spin_score.setToolTip("Analiz çiziminde işlem fikri için gereken konfluans skoru (yapı, 1H/4H yön, süpürme, bölge).")
         form.addRow("Risk", self.spin_risk)
+        form.addRow("Ret mumu eşiği (ters fitil oranı)", self.spin_wick)
+        form.addRow("Konfluans skoru (işlem fikri için)", self.spin_score)
         form.addRow("Günlük pencere başı (New York, HH:MM)", self.ed_start)
         form.addRow("Günlük pencere sonu (New York, HH:MM)", self.ed_end)
         form.addRow("Haber: en düşük önem", self.cmb_imp)
@@ -403,7 +477,8 @@ class MainWindow(QMainWindow):
                 news_min_importance=self.cmb_imp.currentIndex() + 1,
                 news_currencies=tuple(x.strip().upper() for x in self.ed_ccy.text().split(",") if x.strip()),
                 news_calendar_path=self.ed_cal.text().strip(), broker_utc_offset_hours=self.spin_off.value(),
-                broker_us_dst=self.chk_dst.isChecked())
+                broker_us_dst=self.chk_dst.isChecked(), wick_adverse_max=self.spin_wick.value(),
+                confluence_min_score=self.spin_score.value())
         except ControllerError as e:
             self._error(str(e))
             return

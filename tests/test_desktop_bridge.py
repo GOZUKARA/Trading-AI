@@ -153,7 +153,7 @@ class TestPhoneTab(unittest.TestCase):
         b = FakeBridge()
         b.running = True
         w = self.win(b)
-        self.assertEqual([t for _, t in w.tabs.tabs], ["Canlı", "Eğitim", "Telefon", "Ayarlar", "Hakkında"])
+        self.assertEqual([t for _, t in w.tabs.tabs], ["Canlı", "Eğitim", "Telefon", "Terimler", "Ayarlar", "Hakkında"])
         self.assertIn("Sunucu AÇIK", w.lbl_phone.text())
         self.assertEqual(w.ed_code.text(), "http://100.64.0.9:8765|tok")
         self.assertTrue(w.btn_copy.isEnabled())
