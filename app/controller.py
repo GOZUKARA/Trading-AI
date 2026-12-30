@@ -60,6 +60,7 @@ class TrainBatch:
     results: dict = field(default_factory=dict)
     report_text: str = ""
     promoted: dict = field(default_factory=dict)
+    verdicts: dict = field(default_factory=dict)        # sembol -> düz Türkçe karar cümlesi
 
 
 def _utcnow() -> pd.Timestamp:
@@ -240,7 +241,7 @@ class AppController:
         """'Eğit' butonu: veriyi MT5'ten çek -> özellik/etiket -> walk-forward -> holdout -> şampiyon karşılaştırması."""
         self._need()
         symbols = list(symbols or self.cfg.symbols)
-        n, batch = len(symbols), TrainBatch()
+        n, batch, outcomes = len(symbols), TrainBatch(), {}
         prog = progress or (lambda s, f: None)
         parts = []
         for k, sym in enumerate(symbols):
@@ -256,15 +257,35 @@ class AppController:
                                progress=lambda s, f, sym=sym, slot=slot: prog(f"{sym}: {s}", slot(0.2 + 0.8 * f)), **train_kwargs)
             batch.results[sym] = res
             self.last_results[sym] = res
-            msg = "Kenar kanıtı yok: şampiyon model YOK, işlem önerilmeyecek." if not res.promote and champ is None else \
-                  ("Model şampiyon olarak kaydedildi." if res.promote else "Yeni model şampiyonu geçemedi; mevcut model korunuyor.")
+            h = res.holdout
+            auc = float(np.nanmean([h.get("auc_long", np.nan), h.get("auc_short", np.nan)])) if h else float("nan")
+            stats = (f"eğitim dışı sınav: model hiç işlem seçmedi, yani hiçbir fırsatı yeterince güvenilir bulmadı; AUC {auc:.2f}"
+                     if not h or h.get("n", 0) == 0 else
+                     f"eğitim dışı sınav: {h.get('n', 0)} işlem, ort. R {h.get('mean_r', 0):+.2f}, AUC {auc:.2f}")
+            if res.promote:
+                msg = f"MODEL ŞAMPİYON OLDU ({stats}). Artık 'Tara' öneri üretebilir."
+            elif champ is not None:
+                msg = f"Yeni model mevcut şampiyonu geçemedi; eski model korunuyor ({stats})."
+            else:
+                msg = (f"KENAR BULUNAMADI ({stats}). Model, görmediği dönemde yeterince kazandırmadığı için şampiyon olmadı ve öneri verilmeyecek. "
+                       "Aynı veriyle tekrar eğitmek aynı sonucu verir. Dene: yıl sayısını artır, MT5'te geçmiş veriyi tam yükle, birkaç gün sonra yeni "
+                       "veriyle tekrar eğit, ya da 'Rapor oluştur' ile stratejileri karşılaştır.")
+            batch.verdicts[sym] = f"{sym}: {msg}"
+            outcomes[sym] = {"promoted": bool(res.promote), "edge": bool(res.edge), "n": int(h.get("n", 0)) if h else 0,
+                             "mean_r": float(h.get("mean_r", 0.0)) if h else 0.0, "auc": auc, "rows": int(res.data.get("satir", 0))}
             if res.promote:
                 self.models.save(f"champion_{sym}", res.model, {
                     "symbol": sym, "trained_at": str(_utcnow()), "params": res.params, "summary": res.summary,
                     "holdout": res.holdout, "backend": res.hardware.get("backend"), "rows": res.data.get("satir")})
             batch.promoted[sym] = res.promote
-            parts.append(f"== {sym} ==\n{format_report(res)}\n{msg}")
-        (self.dir / "train_state.json").write_text(json.dumps({"last_train": str(pd.Timestamp(now) if now is not None else _utcnow())}))
+            parts.append(f"== {sym} ==\n>>> {batch.verdicts[sym]}\n\n{format_report(res)}")
+        old = {}
+        try:
+            old = json.loads((self.dir / "train_state.json").read_text()).get("outcomes", {})
+        except Exception:
+            pass
+        old.update(outcomes)                              # eğitilmeyen sembolün eski sonucu korunur
+        (self.dir / "train_state.json").write_text(json.dumps({"last_train": str(pd.Timestamp(now) if now is not None else _utcnow()), "outcomes": old}))
         batch.report_text = "\n\n".join(parts)
         return batch
 
@@ -284,7 +305,12 @@ class AppController:
                 days = ((pd.Timestamp(now) if now is not None else _utcnow()) - pd.Timestamp(json.loads(f.read_text())["last_train"])).total_seconds() / 86400
             except Exception:
                 days = None
-        return next_steps({"connected": self.provider is not None, "clock_ok": self.cfg.broker_utc_offset_hours is not None,
+        outcomes = {}
+        try:
+            outcomes = json.loads(f.read_text()).get("outcomes", {}) if f.exists() else {}
+        except Exception:
+            pass
+        return next_steps({"outcomes": outcomes, "connected": self.provider is not None, "clock_ok": self.cfg.broker_utc_offset_hours is not None,
                            "news_ok": nf, "news_error": self.news_error, "champions": {s: self.has_champion(s) for s in self.cfg.symbols},
                            "days_since_train": days, "retrain_days": max(self.cfg.auto_retrain_days, 7)})
 

@@ -251,8 +251,21 @@ class TestTrain(unittest.TestCase):
         self.assertIsInstance(self.batch, TrainBatch)
         self.assertIn("== EURUSD ==", self.batch.report_text)
         self.assertFalse(self.batch.promoted["EURUSD"])                          # rastgele veride kenar yok
-        self.assertIn("Kenar kanıtı yok", self.batch.report_text)
+        self.assertIn("KENAR BULUNAMADI", self.batch.report_text)
         self.assertIsNone(self.c.champion("EURUSD"))
+
+    def test_verdict_and_outcome_persisted_and_guidance(self):
+        v = self.batch.verdicts["EURUSD"]
+        self.assertTrue(v.startswith("EURUSD: KENAR BULUNAMADI (eğitim dışı sınav:"), v)
+        self.assertIn("tekrar eğitmek aynı sonucu verir", v)
+        self.assertIn(">>> " + v, self.batch.report_text)
+        st = json.loads((self.c.dir / "train_state.json").read_text())
+        o = st["outcomes"]["EURUSD"]
+        self.assertEqual((o["promoted"], o["edge"]), (False, False))
+        self.assertTrue({"n", "mean_r", "auc", "rows"} <= set(o))
+        g = " ".join(self.c.guidance())
+        self.assertIn("EURUSD: son eğitimde kenar kanıtı bulunamadı", g)
+        self.assertIn("XAUUSD için model yok", g)
 
     def test_progress(self):
         fr = [f for _, f in self.prog]
@@ -292,7 +305,8 @@ class TestTrain(unittest.TestCase):
         with mock.patch("app.controller.train_symbol", return_value=fake), mock.patch("app.controller.format_report", return_value="rapor"):
             b = c.train(["EURUSD"], years=0.1, now=pd.Timestamp("2022-04-20", tz="UTC"))
         self.assertTrue(b.promoted["EURUSD"])
-        self.assertIn("şampiyon olarak kaydedildi", b.report_text)
+        self.assertIn("MODEL ŞAMPİYON OLDU", b.report_text)
+        self.assertIn("MODEL ŞAMPİYON OLDU", b.verdicts["EURUSD"])
         self.assertEqual(c.champion_info("EURUSD")["symbol"], "EURUSD")
         self.assertIsInstance(c.champion("EURUSD"), DummyModel)
 

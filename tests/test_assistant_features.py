@@ -152,6 +152,28 @@ class TestGuide(unittest.TestCase):
             self.assertIn(w, t)
 
 
+class TestTrainOutcomeGuidance(unittest.TestCase):
+    OK = dict(connected=True, clock_ok=True, news_ok=True, days_since_train=0.1)
+
+    def test_no_edge_explained_not_just_retrain(self):
+        s = next_steps({**self.OK, "champions": {"XAUUSD": False, "EURUSD": False},
+                        "outcomes": {"XAUUSD": {"n": 12, "mean_r": -0.08, "auc": 0.5}}})
+        t = " ".join(s)
+        self.assertIn("XAUUSD: son eğitimde kenar kanıtı bulunamadı", t)
+        self.assertIn("12 işlem, ort. R -0.08, AUC 0.50", t)
+        self.assertIn("Aynı veriyle yeniden eğitmek aynı sonucu verir", t)
+        self.assertIn("EURUSD için model yok", t)                                  # eğitilmemiş sembol ayrı söylenir
+        self.assertNotIn("Henüz eğitilmiş model yok", t)
+
+    def test_champion_hides_old_outcome_and_all_trained_no_edge(self):
+        s = next_steps({**self.OK, "champions": {"XAUUSD": True, "EURUSD": True}, "outcomes": {"XAUUSD": {"n": 1, "mean_r": 0, "auc": 0.5}}})
+        self.assertNotIn("kenar kanıtı bulunamadı", " ".join(s))
+        both = next_steps({**self.OK, "champions": {"XAUUSD": False, "EURUSD": False},
+                           "outcomes": {"XAUUSD": {"n": 0, "mean_r": 0.0, "auc": float("nan")}, "EURUSD": {"n": 5, "mean_r": 0.1, "auc": 0.51}}})
+        self.assertEqual(sum("kenar kanıtı bulunamadı" in x for x in both), 2)
+        self.assertNotIn("Henüz eğitilmiş model yok", " ".join(both))
+
+
 class TestWickAndConfig(unittest.TestCase):
     def test_wick_threshold(self):
         bars = mk([FLAT] * 3 + [(10.0, 13.0, 9.9, 10.5)])                          # üst fitil ≈ %81
@@ -291,6 +313,18 @@ class TestGuiFeatures(unittest.TestCase):
         self.assertNotIn("FVG (Fair", self.w.txt_terms.toPlainText())
         self.w.ed_term.setText("")
         self.assertEqual(self.w.txt_terms.toPlainText(), full)
+
+    def test_training_verdict_box(self):
+        from app.controller import TrainBatch
+
+        def fake(symbols, years, progress=None, cancel=None, **k):
+            return TrainBatch(results={"EURUSD": object()}, report_text="RAPOR",
+                              verdicts={"EURUSD": "EURUSD: KENAR BULUNAMADI (eğitim dışı sınav: 3 işlem)."})
+        self.c.train = fake
+        self.w.btn_train.clicked.emit()
+        info = [m for m in self.QMessageBox.log if m[0] == "information"][-1]
+        self.assertEqual(info[1], "Eğitim sonucu")
+        self.assertIn("KENAR BULUNAMADI", info[2])
 
     def test_new_settings_saved(self):
         self.w.spin_wick.setValue(0.7)

@@ -13,12 +13,20 @@ def next_steps(s: dict) -> list[str]:
         steps.append("Haber takvimi yok: MT5'te MetaEditor ile mql5/NewsExport.mq5 dosyasını derleyip bir grafiğe sürükleyin. "
                      "(Dosya yoksa güvenlik için hiçbir öneri üretilmez.)" + (f" [{s['news_error']}]" if s.get("news_error") else ""))
     ch = s.get("champions") or {}
+    oc = s.get("outcomes") or {}
     missing = [k for k, v in ch.items() if not v]
-    if missing and len(missing) == len(ch):
+    for k in [m for m in missing if m in oc]:
+        o = oc[k]
+        steps.append(f"{k}: son eğitimde kenar kanıtı bulunamadı (eğitim dışı sınav: {o.get('n', 0)} işlem, ort. R {o.get('mean_r', 0):+.2f}, "
+                     f"AUC {o.get('auc', float('nan')):.2f}). Aynı veriyle yeniden eğitmek aynı sonucu verir. Dene: Eğitim'de yıl sayısını artırın (5-10) ve "
+                     "MT5'te geçmiş veriyi tam yükleyin; birkaç gün sonra yeni veriyle tekrar eğitin; ya da 'Rapor oluştur' ile hangi stratejinin "
+                     "rastgeleden iyi olduğuna bakın.")
+    fresh = [m for m in missing if m not in oc]
+    if fresh and len(fresh) == len(ch):
         steps.append("Henüz eğitilmiş model yok: Eğitim sekmesinde 'Eğit'e basın. MT5'ten veri çekilir ve model sınanır "
                      "(birkaç dakika sürebilir). Model kenar bulamazsa öneri vermez; bu normaldir.")
-    elif missing:
-        steps.append(f"{', '.join(missing)} için model yok: Eğitim sekmesinden eğitin.")
+    elif fresh:
+        steps.append(f"{', '.join(fresh)} için model yok: Eğitim sekmesinden eğitin.")
     d = s.get("days_since_train")
     if ch and any(ch.values()) and d is not None and d >= s.get("retrain_days", 7):
         steps.append(f"Model {int(d)} gündür eğitilmedi: piyasa değişir, Eğitim sekmesinden yenilemeyi düşünün.")

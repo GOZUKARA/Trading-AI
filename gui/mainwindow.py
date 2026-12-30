@@ -288,6 +288,8 @@ class MainWindow(QMainWindow):
         self.bar.setValue(100)
         self.lbl_stage.setText("Eğitim bitti.")
         self.txt_report.setPlainText(batch.report_text)
+        if batch.verdicts:
+            QMessageBox.information(self, "Eğitim sonucu", "\n\n".join(batch.verdicts.values()))
         self.refresh_status()
 
     def _train_failed(self, msg: str) -> None:
